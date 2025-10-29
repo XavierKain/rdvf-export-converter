@@ -4,6 +4,7 @@ from io import BytesIO
 from datetime import datetime
 import tempfile
 import os
+import xlrd
 
 st.set_page_config(page_title="RDVF Export Converter", page_icon="📊", layout="wide")
 
@@ -18,19 +19,58 @@ def read_excel_file(uploaded_file):
     # Méthode 1: Essayer avec xlrd (format .xls ancien)
     try:
         df = pd.read_excel(uploaded_file, engine='xlrd')
-        st.success("✅ Fichier lu avec succès (format .xls)")
         return df
-    except Exception as e1:
-        st.warning(f"⚠️ Méthode xlrd échouée: {type(e1).__name__}")
+    except:
+        pass
+    
+    # Méthode 1b: Essayer avec xlrd en mode tolérant (ignorer les erreurs de format)
+    try:
+        uploaded_file.seek(0)
+        import xlrd
+        # Sauvegarder temporairement
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.xls') as tmp_file:
+            tmp_file.write(uploaded_file.read())
+            tmp_path = tmp_file.name
+        
+        try:
+            # Ouvrir avec xlrd directement en mode de récupération
+            workbook = xlrd.open_workbook(tmp_path, formatting_info=False, on_demand=True, ragged_rows=True)
+            sheet = workbook.sheet_by_index(0)
+            
+            # Extraire les données manuellement
+            data = []
+            for row_idx in range(sheet.nrows):
+                row_data = []
+                for col_idx in range(sheet.ncols):
+                    try:
+                        cell_value = sheet.cell_value(row_idx, col_idx)
+                        row_data.append(cell_value)
+                    except:
+                        row_data.append(None)
+                data.append(row_data)
+            
+            # Créer le DataFrame
+            if len(data) > 1:
+                df = pd.DataFrame(data[1:], columns=data[0])
+                os.unlink(tmp_path)
+                return df
+        except:
+            pass
+        finally:
+            try:
+                os.unlink(tmp_path)
+            except:
+                pass
+    except:
+        pass
     
     # Méthode 2: Essayer avec openpyxl (format .xlsx moderne)
     try:
         uploaded_file.seek(0)
         df = pd.read_excel(uploaded_file, engine='openpyxl')
-        st.success("✅ Fichier lu avec succès (format .xlsx)")
         return df
-    except Exception as e2:
-        st.warning(f"⚠️ Méthode openpyxl échouée: {type(e2).__name__}")
+    except:
+        pass
     
     # Méthode 3: Essayer de lire comme HTML (certains exports .xls sont en fait du HTML)
     try:
@@ -48,14 +88,11 @@ def read_excel_file(uploaded_file):
                     df_list = pd.read_html(StringIO(html_content))
                     if df_list:
                         df = df_list[0]
-                        st.success(f"✅ Fichier lu avec succès (format HTML, encodage {encoding})")
                         return df
-            except Exception as e_enc:
+            except:
                 continue
-        
-        st.warning(f"⚠️ Méthode HTML échouée: aucun encodage compatible trouvé")
-    except Exception as e3:
-        st.warning(f"⚠️ Méthode HTML échouée: {type(e3).__name__}")
+    except:
+        pass
     
     # Méthode 4: Sauvegarder temporairement et essayer avec un autre format
     try:
@@ -73,32 +110,22 @@ def read_excel_file(uploaded_file):
                 else:
                     df = pd.read_excel(tmp_path)
                 os.unlink(tmp_path)
-                st.success(f"✅ Fichier lu avec succès (via fichier temporaire)")
                 return df
             except:
                 continue
         
         os.unlink(tmp_path)
-        st.warning(f"⚠️ Méthode temporaire échouée")
-    except Exception as e4:
-        st.warning(f"⚠️ Méthode temporaire échouée: {type(e4).__name__}")
+    except:
+        pass
     
-    # Si toutes les méthodes échouent, donner des conseils à l'utilisateur
+    # Si toutes les méthodes échouent, afficher un message simple
     st.error("""
-    ❌ **Impossible de lire le fichier avec toutes les méthodes disponibles.**
+    ❌ **Impossible de lire ce fichier.**
     
-    **Solutions possibles:**
-    1. Ouvrez le fichier dans Excel ou LibreOffice
-    2. Enregistrez-le au format `.xlsx` (Excel moderne)
-    3. Réessayez l'upload avec le nouveau fichier
-    
-    **Alternative:** Si le fichier s'ouvre dans Excel, essayez "Enregistrer sous" → Format: "Classeur Excel (.xlsx)"
+    **Solution :** Ouvrez le fichier dans Excel, puis faites "Enregistrer sous" au format `.xlsx` et réessayez.
     """)
     
-    raise Exception(
-        "Impossible de lire le fichier après avoir essayé toutes les méthodes disponibles. "
-        "Veuillez convertir le fichier en .xlsx avec Excel."
-    )
+    raise Exception("Fichier illisible")
 
 def has_second_person(row):
     """Vérifie si une ligne contient des informations pour une deuxième personne"""
@@ -336,12 +363,9 @@ if uploaded_file is not None:
                 mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                 type="primary"
             )
-            
-            st.balloons()
     
     except Exception as e:
         st.error(f"❌ Erreur lors du traitement du fichier: {str(e)}")
-        st.exception(e)
 else:
     st.info("👆 Veuillez uploader un fichier Excel pour commencer")
 
