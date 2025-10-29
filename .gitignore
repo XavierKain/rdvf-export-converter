@@ -37,12 +37,22 @@ env/
 .DS_Store
 Thumbs.db
 
-# Streamlit
-.streamlit/
+# Streamlit (garder seulement config.toml)
+.streamlit/*
+!.streamlit/config.toml
 
-# Test files
-test_output.xlsx
+# Test files and Excel outputs
+test_output*.xlsx
+test_autodim.xlsx
 temp.xlsx
+*_Transformed_*.xlsx
+
+# Fichiers Excel avec données sensibles
+*.xls
+*.xlsx
+Orders-Export*.xls
+AS_IFAS_RDVF*.xls
+Copie*.xls
 
 # Fichiers Excel temporaires
 ~$*.xls*
