@@ -2,12 +2,21 @@
 
 Application web Streamlit pour transformer les fichiers d'export de commandes au format RDVF.
 
+[![Streamlit App](https://static.streamlit.io/badges/streamlit_badge_black_white.svg)](https://share.streamlit.io)
+
 ## 🎯 Fonctionnalités
 
 - **Upload de fichiers Excel** (.xls, .xlsx)
-- **Réorganisation automatique des colonnes** selon le format cible
+- **Réorganisation automatique des colonnes** selon le format cible (19 colonnes essentielles)
 - **Duplication intelligente des lignes** pour les contacts de la deuxième personne
+- **Auto-dimensionnement des colonnes** dans le fichier Excel de sortie
+- **Interface professionnelle** simple et efficace
 - **Téléchargement du fichier transformé** au format Excel
+
+## 🌐 Version en ligne
+
+L'application est déployée sur Streamlit Cloud et accessible publiquement.
+Consultez [DEPLOYMENT.md](DEPLOYMENT.md) pour les instructions de déploiement.
 
 ## 📋 Logique de transformation
 
