@@ -15,9 +15,6 @@ def create_person_row(row, person_number=1):
         return {
             'Order Number': row['Order Number'],
             'Order ID': row['Order ID'],
-            'Order Date': row['Order Date'],
-            'Ticket Number': row['Ticket Number'],
-            'Order Status': row['Order Status'],
             'Gender': row['Gender'],
             'First Name': row['First Name'],
             'Last Name': row['Last Name'],
@@ -34,25 +31,12 @@ def create_person_row(row, person_number=1):
             'Coupons Used': row['Coupons Used'],
             'ID Image upload Link': row['ID Image upload Link'],
             'payment_proof': row['payment_proof'],
-            'Validation': '',
-            'Phone 2': '',
-            'Current Job 2': '',
-            'Unnamed: 24': '',
-            'Unnamed: 25': '',
-            'Iquama / Passport Number 2': '',
-            'Nationality 2': '',
-            'Birth Date 2': '',
-            'Country Birthplace 2': '',
-            'City Birth 2': '',
-            'ID image upload link 2': ''
+            'Validation': ''
         }
     else:
         return {
             'Order Number': row['Order Number'],
             'Order ID': row['Order ID'],
-            'Order Date': row['Order Date'],
-            'Ticket Number': row['Ticket Number'],
-            'Order Status': row['Order Status'],
             'Gender': row['Gender 2'],
             'First Name': row['First Name 2'],
             'Last Name': row['Last Name 2'],
@@ -69,53 +53,70 @@ def create_person_row(row, person_number=1):
             'Coupons Used': row['Coupons Used'],
             'ID Image upload Link': row['ID image upload link 2'],
             'payment_proof': row['payment_proof'],
-            'Validation': '',
-            'Phone 2': '',
-            'Current Job 2': '',
-            'Unnamed: 24': '',
-            'Unnamed: 25': '',
-            'Iquama / Passport Number 2': '',
-            'Nationality 2': '',
-            'Birth Date 2': '',
-            'Country Birthplace 2': '',
-            'City Birth 2': '',
-            'ID image upload link 2': ''
+            'Validation': ''
         }
 
 def transform_data(df):
-    """Transforme les données du format source au format cible"""
+    """
+    Transforme les données du format source au format cible
+    
+    Logique:
+    - Si une commande a 1 seule ligne et 2 personnes: créer 2 lignes
+    - Si une commande a déjà plusieurs lignes (produits différents):
+      * Ne PAS dupliquer si les infos person 2 sont identiques sur toutes les lignes
+      * Juste éditer la 2ème ligne avec les infos de la personne 2
+    """
     result_rows = []
     
-    # Grouper par Order ID pour identifier les commandes déjà dupliquées
+    # Grouper par Order ID pour identifier les commandes
     grouped = df.groupby('Order ID')
     
     for order_id, group in grouped:
-        # Si le groupe a plusieurs lignes, c'est une commande avec plusieurs produits
-        if len(group) > 1:
-            for idx, row in group.iterrows():
-                if has_second_person(row):
-                    result_rows.append(create_person_row(row, person_number=1))
-                    result_rows.append(create_person_row(row, person_number=2))
-                else:
-                    result_rows.append(create_person_row(row, person_number=1))
-        else:
-            row = group.iloc[0]
+        group_list = list(group.iterrows())
+        
+        # Cas 1: Une seule ligne pour cette commande
+        if len(group_list) == 1:
+            idx, row = group_list[0]
+            # Ajouter la ligne pour la personne 1
             result_rows.append(create_person_row(row, person_number=1))
             
+            # Si il y a une deuxième personne, ajouter une ligne pour elle
             if has_second_person(row):
                 result_rows.append(create_person_row(row, person_number=2))
+        
+        # Cas 2: Plusieurs lignes (produits différents)
+        else:
+            # Vérifier si toutes les lignes ont les mêmes infos pour la personne 2
+            first_row = group_list[0][1]
+            has_person_2 = has_second_person(first_row)
+            
+            if has_person_2:
+                # La commande a déjà 2+ lignes et une personne 2
+                # On va alterner: ligne 1 = personne 1, ligne 2 = personne 2, etc.
+                for i, (idx, row) in enumerate(group_list):
+                    if i % 2 == 0:
+                        # Ligne paire: personne 1
+                        result_rows.append(create_person_row(row, person_number=1))
+                    else:
+                        # Ligne impaire: personne 2
+                        result_rows.append(create_person_row(row, person_number=2))
+                
+                # Si nombre impair de lignes, ajouter une dernière ligne pour personne 2
+                if len(group_list) % 2 == 1:
+                    last_row = group_list[-1][1]
+                    result_rows.append(create_person_row(last_row, person_number=2))
+            else:
+                # Pas de personne 2, juste ajouter toutes les lignes
+                for idx, row in group_list:
+                    result_rows.append(create_person_row(row, person_number=1))
     
     result_df = pd.DataFrame(result_rows)
     
     target_columns = [
-        'Order Number', 'Order ID', 'Order Date', 'Ticket Number', 'Order Status',
-        'Gender', 'First Name', 'Last Name', 'Email', 'Phone',
-        'billing_currentjob', 'Product Name', 'Product Price', 'IQAMA', 'Nationality',
-        'Birth Date', 'Country Birth', 'City of Birth', 'Coupons Used',
-        'ID Image upload Link', 'payment_proof', 'Validation',
-        'Phone 2', 'Current Job 2', 'Unnamed: 24', 'Unnamed: 25',
-        'Iquama / Passport Number 2', 'Nationality 2', 'Birth Date 2',
-        'Country Birthplace 2', 'City Birth 2', 'ID image upload link 2'
+        'Order Number', 'Order ID', 'Gender', 'First Name', 'Last Name',
+        'Email', 'Phone', 'billing_currentjob', 'Product Name', 'Product Price',
+        'IQAMA', 'Nationality', 'Birth Date', 'Country Birth', 'City of Birth',
+        'Coupons Used', 'ID Image upload Link', 'payment_proof', 'Validation'
     ]
     
     return result_df[target_columns]

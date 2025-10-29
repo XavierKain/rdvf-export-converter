@@ -2,8 +2,79 @@ import streamlit as st
 import pandas as pd
 from io import BytesIO
 from datetime import datetime
+import tempfile
+import os
 
 st.set_page_config(page_title="RDVF Export Converter", page_icon="📊", layout="wide")
+
+def read_excel_file(uploaded_file):
+    """
+    Essaie plusieurs méthodes pour lire un fichier Excel
+    Gère les fichiers .xls corrompus ou dans des formats spéciaux
+    """
+    # Réinitialiser le pointeur de fichier
+    uploaded_file.seek(0)
+    
+    # Méthode 1: Essayer avec xlrd (format .xls ancien)
+    try:
+        df = pd.read_excel(uploaded_file, engine='xlrd')
+        return df
+    except Exception as e1:
+        st.warning(f"⚠️ Méthode xlrd échouée: {type(e1).__name__}")
+    
+    # Méthode 2: Essayer avec openpyxl (format .xlsx moderne)
+    try:
+        uploaded_file.seek(0)
+        df = pd.read_excel(uploaded_file, engine='openpyxl')
+        return df
+    except Exception as e2:
+        st.warning(f"⚠️ Méthode openpyxl échouée: {type(e2).__name__}")
+    
+    # Méthode 3: Sauvegarder temporairement et essayer avec un autre format
+    try:
+        uploaded_file.seek(0)
+        # Créer un fichier temporaire
+        with tempfile.NamedTemporaryFile(delete=False, suffix='.xls') as tmp_file:
+            tmp_file.write(uploaded_file.read())
+            tmp_path = tmp_file.name
+        
+        # Essayer de lire avec différentes méthodes
+        try:
+            df = pd.read_excel(tmp_path, engine='xlrd')
+            os.unlink(tmp_path)
+            return df
+        except:
+            try:
+                df = pd.read_excel(tmp_path, engine='openpyxl')
+                os.unlink(tmp_path)
+                return df
+            except:
+                os.unlink(tmp_path)
+                raise
+    except Exception as e3:
+        st.warning(f"⚠️ Méthode temporaire échouée: {type(e3).__name__}")
+    
+    # Méthode 4: Essayer de lire comme HTML (certains exports .xls sont en fait du HTML)
+    try:
+        uploaded_file.seek(0)
+        content = uploaded_file.read()
+        # Essayer différents encodages
+        for encoding in ['latin-1', 'cp1252', 'utf-8', 'iso-8859-1']:
+            try:
+                html_content = content.decode(encoding)
+                df = pd.read_html(html_content)[0]
+                st.success(f"✅ Fichier lu avec succès (format HTML, encodage {encoding})")
+                return df
+            except:
+                continue
+    except Exception as e4:
+        st.warning(f"⚠️ Méthode HTML échouée: {type(e4).__name__}")
+    
+    # Si toutes les méthodes échouent
+    raise Exception(
+        "Impossible de lire le fichier. "
+        "Essayez d'ouvrir le fichier dans Excel et de l'enregistrer au format .xlsx"
+    )
 
 def has_second_person(row):
     """Vérifie si une ligne contient des informations pour une deuxième personne"""
@@ -16,9 +87,6 @@ def create_person_row(row, person_number=1):
         return {
             'Order Number': row['Order Number'],
             'Order ID': row['Order ID'],
-            'Order Date': row['Order Date'],
-            'Ticket Number': row['Ticket Number'],
-            'Order Status': row['Order Status'],
             'Gender': row['Gender'],
             'First Name': row['First Name'],
             'Last Name': row['Last Name'],
@@ -35,25 +103,12 @@ def create_person_row(row, person_number=1):
             'Coupons Used': row['Coupons Used'],
             'ID Image upload Link': row['ID Image upload Link'],
             'payment_proof': row['payment_proof'],
-            'Validation': '',  # Colonne vide à remplir manuellement
-            'Phone 2': '',
-            'Current Job 2': '',
-            'Unnamed: 24': '',
-            'Unnamed: 25': '',
-            'Iquama / Passport Number 2': '',
-            'Nationality 2': '',
-            'Birth Date 2': '',
-            'Country Birthplace 2': '',
-            'City Birth 2': '',
-            'ID image upload link 2': ''
+            'Validation': ''  # Colonne vide à remplir manuellement
         }
     else:  # person_number == 2
         return {
             'Order Number': row['Order Number'],
             'Order ID': row['Order ID'],
-            'Order Date': row['Order Date'],
-            'Ticket Number': row['Ticket Number'],
-            'Order Status': row['Order Status'],
             'Gender': row['Gender 2'],
             'First Name': row['First Name 2'],
             'Last Name': row['Last Name 2'],
@@ -70,63 +125,72 @@ def create_person_row(row, person_number=1):
             'Coupons Used': row['Coupons Used'],
             'ID Image upload Link': row['ID image upload link 2'],
             'payment_proof': row['payment_proof'],
-            'Validation': '',  # Colonne vide à remplir manuellement
-            'Phone 2': '',
-            'Current Job 2': '',
-            'Unnamed: 24': '',
-            'Unnamed: 25': '',
-            'Iquama / Passport Number 2': '',
-            'Nationality 2': '',
-            'Birth Date 2': '',
-            'Country Birthplace 2': '',
-            'City Birth 2': '',
-            'ID image upload link 2': ''
+            'Validation': ''  # Colonne vide à remplir manuellement
         }
 
 def transform_data(df):
-    """Transforme les données du format source au format cible"""
+    """
+    Transforme les données du format source au format cible
+    
+    Logique:
+    - Si une commande a 1 seule ligne et 2 personnes: créer 2 lignes
+    - Si une commande a déjà plusieurs lignes (produits différents):
+      * Ne PAS dupliquer si les infos person 2 sont identiques sur toutes les lignes
+      * Juste éditer la 2ème ligne avec les infos de la personne 2
+    """
     result_rows = []
     
-    # Grouper par Order ID pour identifier les commandes déjà dupliquées
+    # Grouper par Order ID pour identifier les commandes
     grouped = df.groupby('Order ID')
     
     for order_id, group in grouped:
-        # Si le groupe a plusieurs lignes, c'est une commande avec plusieurs produits
-        if len(group) > 1:
-            # Pour chaque ligne du groupe
-            for idx, row in group.iterrows():
-                # Vérifier s'il y a une deuxième personne
-                if has_second_person(row):
-                    # La ligne existe déjà pour la personne 1 avec ce produit
-                    result_rows.append(create_person_row(row, person_number=1))
-                    # Ajouter une ligne pour la personne 2 avec le même produit
-                    result_rows.append(create_person_row(row, person_number=2))
-                else:
-                    # Pas de deuxième personne, juste ajouter la ligne
-                    result_rows.append(create_person_row(row, person_number=1))
-        else:
-            # Une seule ligne pour cette commande
-            row = group.iloc[0]
+        group_list = list(group.iterrows())
+        
+        # Cas 1: Une seule ligne pour cette commande
+        if len(group_list) == 1:
+            idx, row = group_list[0]
             # Ajouter la ligne pour la personne 1
             result_rows.append(create_person_row(row, person_number=1))
             
             # Si il y a une deuxième personne, ajouter une ligne pour elle
             if has_second_person(row):
                 result_rows.append(create_person_row(row, person_number=2))
+        
+        # Cas 2: Plusieurs lignes (produits différents)
+        else:
+            # Vérifier si toutes les lignes ont les mêmes infos pour la personne 2
+            first_row = group_list[0][1]
+            has_person_2 = has_second_person(first_row)
+            
+            if has_person_2:
+                # La commande a déjà 2+ lignes et une personne 2
+                # On va alterner: ligne 1 = personne 1, ligne 2 = personne 2, etc.
+                for i, (idx, row) in enumerate(group_list):
+                    if i % 2 == 0:
+                        # Ligne paire: personne 1
+                        result_rows.append(create_person_row(row, person_number=1))
+                    else:
+                        # Ligne impaire: personne 2
+                        result_rows.append(create_person_row(row, person_number=2))
+                
+                # Si nombre impair de lignes, ajouter une dernière ligne pour personne 2
+                if len(group_list) % 2 == 1:
+                    last_row = group_list[-1][1]
+                    result_rows.append(create_person_row(last_row, person_number=2))
+            else:
+                # Pas de personne 2, juste ajouter toutes les lignes
+                for idx, row in group_list:
+                    result_rows.append(create_person_row(row, person_number=1))
     
     # Créer le DataFrame résultat
     result_df = pd.DataFrame(result_rows)
     
-    # Réorganiser les colonnes dans l'ordre du fichier cible
+    # Colonnes finales (19 colonnes comme demandé)
     target_columns = [
-        'Order Number', 'Order ID', 'Order Date', 'Ticket Number', 'Order Status',
-        'Gender', 'First Name', 'Last Name', 'Email', 'Phone',
-        'billing_currentjob', 'Product Name', 'Product Price', 'IQAMA', 'Nationality',
-        'Birth Date', 'Country Birth', 'City of Birth', 'Coupons Used',
-        'ID Image upload Link', 'payment_proof', 'Validation',
-        'Phone 2', 'Current Job 2', 'Unnamed: 24', 'Unnamed: 25',
-        'Iquama / Passport Number 2', 'Nationality 2', 'Birth Date 2',
-        'Country Birthplace 2', 'City Birth 2', 'ID image upload link 2'
+        'Order Number', 'Order ID', 'Gender', 'First Name', 'Last Name',
+        'Email', 'Phone', 'billing_currentjob', 'Product Name', 'Product Price',
+        'IQAMA', 'Nationality', 'Birth Date', 'Country Birth', 'City of Birth',
+        'Coupons Used', 'ID Image upload Link', 'payment_proof', 'Validation'
     ]
     
     return result_df[target_columns]
@@ -164,9 +228,9 @@ uploaded_file = st.file_uploader(
 
 if uploaded_file is not None:
     try:
-        # Lire le fichier
+        # Lire le fichier avec gestion des formats corrompus
         with st.spinner("📖 Lecture du fichier..."):
-            df_source = pd.read_excel(uploaded_file)
+            df_source = read_excel_file(uploaded_file)
         
         # Afficher les informations du fichier source
         st.success(f"✅ Fichier chargé avec succès: {uploaded_file.name}")
