@@ -18,6 +18,7 @@ def read_excel_file(uploaded_file):
     # Méthode 1: Essayer avec xlrd (format .xls ancien)
     try:
         df = pd.read_excel(uploaded_file, engine='xlrd')
+        st.success("✅ Fichier lu avec succès (format .xls)")
         return df
     except Exception as e1:
         st.warning(f"⚠️ Méthode xlrd échouée: {type(e1).__name__}")
@@ -26,11 +27,37 @@ def read_excel_file(uploaded_file):
     try:
         uploaded_file.seek(0)
         df = pd.read_excel(uploaded_file, engine='openpyxl')
+        st.success("✅ Fichier lu avec succès (format .xlsx)")
         return df
     except Exception as e2:
         st.warning(f"⚠️ Méthode openpyxl échouée: {type(e2).__name__}")
     
-    # Méthode 3: Sauvegarder temporairement et essayer avec un autre format
+    # Méthode 3: Essayer de lire comme HTML (certains exports .xls sont en fait du HTML)
+    try:
+        uploaded_file.seek(0)
+        content = uploaded_file.read()
+        
+        # Essayer différents encodages
+        for encoding in ['latin-1', 'cp1252', 'utf-8', 'iso-8859-1', 'windows-1252']:
+            try:
+                html_content = content.decode(encoding)
+                
+                # Vérifier si c'est vraiment du HTML
+                if '<html' in html_content.lower() or '<table' in html_content.lower():
+                    from io import StringIO
+                    df_list = pd.read_html(StringIO(html_content))
+                    if df_list:
+                        df = df_list[0]
+                        st.success(f"✅ Fichier lu avec succès (format HTML, encodage {encoding})")
+                        return df
+            except Exception as e_enc:
+                continue
+        
+        st.warning(f"⚠️ Méthode HTML échouée: aucun encodage compatible trouvé")
+    except Exception as e3:
+        st.warning(f"⚠️ Méthode HTML échouée: {type(e3).__name__}")
+    
+    # Méthode 4: Sauvegarder temporairement et essayer avec un autre format
     try:
         uploaded_file.seek(0)
         # Créer un fichier temporaire
@@ -39,41 +66,38 @@ def read_excel_file(uploaded_file):
             tmp_path = tmp_file.name
         
         # Essayer de lire avec différentes méthodes
-        try:
-            df = pd.read_excel(tmp_path, engine='xlrd')
-            os.unlink(tmp_path)
-            return df
-        except:
+        for engine in ['xlrd', 'openpyxl', None]:
             try:
-                df = pd.read_excel(tmp_path, engine='openpyxl')
+                if engine:
+                    df = pd.read_excel(tmp_path, engine=engine)
+                else:
+                    df = pd.read_excel(tmp_path)
                 os.unlink(tmp_path)
-                return df
-            except:
-                os.unlink(tmp_path)
-                raise
-    except Exception as e3:
-        st.warning(f"⚠️ Méthode temporaire échouée: {type(e3).__name__}")
-    
-    # Méthode 4: Essayer de lire comme HTML (certains exports .xls sont en fait du HTML)
-    try:
-        uploaded_file.seek(0)
-        content = uploaded_file.read()
-        # Essayer différents encodages
-        for encoding in ['latin-1', 'cp1252', 'utf-8', 'iso-8859-1']:
-            try:
-                html_content = content.decode(encoding)
-                df = pd.read_html(html_content)[0]
-                st.success(f"✅ Fichier lu avec succès (format HTML, encodage {encoding})")
+                st.success(f"✅ Fichier lu avec succès (via fichier temporaire)")
                 return df
             except:
                 continue
+        
+        os.unlink(tmp_path)
+        st.warning(f"⚠️ Méthode temporaire échouée")
     except Exception as e4:
-        st.warning(f"⚠️ Méthode HTML échouée: {type(e4).__name__}")
+        st.warning(f"⚠️ Méthode temporaire échouée: {type(e4).__name__}")
     
-    # Si toutes les méthodes échouent
+    # Si toutes les méthodes échouent, donner des conseils à l'utilisateur
+    st.error("""
+    ❌ **Impossible de lire le fichier avec toutes les méthodes disponibles.**
+    
+    **Solutions possibles:**
+    1. Ouvrez le fichier dans Excel ou LibreOffice
+    2. Enregistrez-le au format `.xlsx` (Excel moderne)
+    3. Réessayez l'upload avec le nouveau fichier
+    
+    **Alternative:** Si le fichier s'ouvre dans Excel, essayez "Enregistrer sous" → Format: "Classeur Excel (.xlsx)"
+    """)
+    
     raise Exception(
-        "Impossible de lire le fichier. "
-        "Essayez d'ouvrir le fichier dans Excel et de l'enregistrer au format .xlsx"
+        "Impossible de lire le fichier après avoir essayé toutes les méthodes disponibles. "
+        "Veuillez convertir le fichier en .xlsx avec Excel."
     )
 
 def has_second_person(row):
@@ -196,10 +220,38 @@ def transform_data(df):
     return result_df[target_columns]
 
 def to_excel(df):
-    """Convertit le DataFrame en fichier Excel en mémoire"""
+    """
+    Convertit le DataFrame en fichier Excel en mémoire
+    avec auto-dimensionnement des colonnes
+    """
     output = BytesIO()
     with pd.ExcelWriter(output, engine='openpyxl') as writer:
         df.to_excel(writer, index=False, sheet_name='Sheet1')
+        
+        # Accéder au worksheet pour ajuster les largeurs de colonnes
+        worksheet = writer.sheets['Sheet1']
+        
+        # Auto-dimensionner chaque colonne
+        for idx, col in enumerate(df.columns, 1):
+            # Calculer la longueur maximale
+            max_length = 0
+            column_letter = worksheet.cell(row=1, column=idx).column_letter
+            
+            # Vérifier le titre de la colonne
+            max_length = len(str(col))
+            
+            # Vérifier les valeurs dans la colonne
+            for cell in worksheet[column_letter]:
+                try:
+                    if cell.value:
+                        max_length = max(max_length, len(str(cell.value)))
+                except:
+                    pass
+            
+            # Ajouter une marge et limiter la largeur maximale
+            adjusted_width = min(max_length + 2, 50)
+            worksheet.column_dimensions[column_letter].width = adjusted_width
+    
     output.seek(0)
     return output
 
